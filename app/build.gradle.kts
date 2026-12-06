@@ -42,7 +42,8 @@ android {
     namespace = "com.scrolless.app"
 
     defaultConfig {
-        applicationId = "com.scrolless.app"
+        // Own ID so it never clashes with the Play Store version of Scrolless.
+        applicationId = "com.kaanbynd.reelsblock"
         versionCode = 24
         versionName = "1.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
