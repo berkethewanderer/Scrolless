@@ -349,7 +349,8 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
      * or narrowly when idle to save battery.
      */
     private fun refreshServiceConfig() {
-        updateServiceConfig(contentSession != null || currentForegroundBrainRotApp != null)
+        // Listen beyond Instagram only while a Reel is on screen, to notice the user leaving it.
+        updateServiceConfig(contentSession != null)
     }
 
     /**
@@ -713,7 +714,7 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
             // Ensure windows are available for visibility-based exit checks.
             info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         } else {
-            info.packageNames = BlockableApp.entries.flatMap { it.getPackageIds() }.toTypedArray()
+            info.packageNames = BlockableApp.ENABLED.flatMap { it.getPackageIds() }.toTypedArray()
             Timber.d("Restricted service configuration to target packages only")
         }
         serviceInfo = info
