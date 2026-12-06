@@ -173,39 +173,12 @@ fun TodayBlockingControls(
     ) {
         FeatureButtonsRow(
             selectedOption = uiState.blockOption,
+            // Locked to Block All: the buttons cannot turn blocking off or switch to a limit.
             onBlockAllClick = {
-                val isSelected = uiState.blockOption == BlockOption.BlockAll
-                hapticFeedback.playToggle(!isSelected)
-                val newOption = if (isSelected) {
-                    BlockOption.NothingSelected
-                } else {
-                    BlockOption.BlockAll
-                }
-                Timber.i("BlockAll clicked -> newOption=%s (prev=%s)", newOption, uiState.blockOption)
-                onBlockOptionSelected(newOption)
+                if (uiState.blockOption != BlockOption.BlockAll) onBlockOptionSelected(BlockOption.BlockAll)
             },
-            onDailyLimitClick = {
-                val isSelected = uiState.blockOption == BlockOption.DailyLimit
-                hapticFeedback.playToggle(!isSelected)
-                if (uiState.settings.dailyLimitMillis == 0L && !isSelected) {
-                    Timber.d("DailyLimit clicked -> open TimeLimitDialog (no limit set)")
-                    onConfigureDailyLimit()
-                } else {
-                    val newOption = if (isSelected) {
-                        BlockOption.NothingSelected
-                    } else {
-                        BlockOption.DailyLimit
-                    }
-                    Timber.i("DailyLimit clicked -> newOption=%s (prev=%s)", newOption, uiState.blockOption)
-                    onBlockOptionSelected(newOption)
-                }
-            },
-            onIntervalTimerClick = {
-                val isSelected = uiState.blockOption == BlockOption.IntervalTimer
-                hapticFeedback.playToggle(!isSelected)
-                Timber.i("IntervalTimer clicked from feature row")
-                onIntervalTimerClick()
-            },
+            onDailyLimitClick = {},
+            onIntervalTimerClick = {},
             blockAllInteractionSource = blockAllInteractionSource,
             dailyLimitInteractionSource = dailyLimitInteractionSource,
             intervalInteractionSource = intervalInteractionSource,
@@ -302,7 +275,8 @@ fun TodayBlockingControls(
         }
 
         AnimatedVisibility(
-            visible = isBlockingActive || isPauseActive,
+            // Pausing is disabled in this build, so the pause button never shows.
+            visible = false,
             enter = expandIn,
             exit = shrinkOut,
         ) {

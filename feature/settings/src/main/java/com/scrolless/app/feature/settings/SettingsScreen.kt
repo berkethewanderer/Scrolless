@@ -164,13 +164,7 @@ private fun SettingsScreenContent(
             Spacer(modifier = Modifier.height(10.dp))
 
             SettingsGroup {
-                PauseDurationItem(
-                    pauseDurationMinutes = uiState.pauseDurationMinutes,
-                    onPauseDurationChange = onPauseDurationChange,
-                )
-
-                SettingsDivider()
-
+                // Pausing is disabled in this build, so its duration setting is hidden.
                 AllowVideosSentByDmItem(
                     checked = uiState.allowVideosSentByDm,
                     onCheckedChange = onAllowVideosSentByDmChange,

@@ -175,7 +175,9 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
     @Volatile
     private var pauseUntilMillis: Long = 0L
 
-    private fun isPauseActive(now: Long = System.currentTimeMillis()): Boolean = pauseUntilMillis > now
+    // Pausing is disabled in this build: a saved pause never lets Reels through.
+    @Suppress("UNUSED_PARAMETER", "FunctionOnlyReturningConstant")
+    private fun isPauseActive(now: Long = System.currentTimeMillis()): Boolean = false
 
     /** True if blocking is currently skipped due to an active pause or DM exemption. */
     private val isBlockingSuppressed: Boolean
@@ -270,8 +272,9 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
                 .map { it.activeOption to it.settings }
                 .distinctUntilChanged()
                 .collect { (option, settings) ->
-                    Timber.d("Blocking option changed: %s", option)
-                    blockingManager.init(option, settings)
+                    // This build is locked to Block All, whatever option is stored.
+                    Timber.d("Blocking option changed: %s (forcing BlockAll)", option)
+                    blockingManager.init(BlockOption.BlockAll, settings)
                     reconsiderVisibleContent()
                 }
         }
