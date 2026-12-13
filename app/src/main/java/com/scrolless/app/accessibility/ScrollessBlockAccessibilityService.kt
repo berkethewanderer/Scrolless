@@ -764,8 +764,7 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
         /** How long after connecting the service will bring the app back if it was waiting. */
         val WAITING_FOR_ACCESSIBILITY_WINDOW = 5.seconds
 
-        internal fun allowedPackageNames(): Array<String> =
-            BlockableApp.ENABLED.flatMap { it.getPackageIds() }.toTypedArray()
+        internal fun allowedPackageNames(): Array<String> = BlockableApp.ENABLED.flatMap { it.getPackageIds() }.toTypedArray()
 
         internal fun isEnabledPackage(packageName: String?): Boolean =
             packageName != null && BlockableApp.ENABLED.any { it.resolvePackage(packageName) != null }
