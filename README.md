@@ -1,55 +1,66 @@
-<h1 align="center">Scrolless</h1>
-<h3 align="center">Anti Brain Rot App</h3>
+<h1 align="center">Scrolless (Instagram Reels Edition)</h1>
+<h3 align="center">Offline Instagram Reels Blocker with 15-Minute Auto-Resuming Pause</h3>
 
 <p align="center"><img src="art/app_logo.png" alt="Scrolless" height="256"></p>
-<p align="center"> 
-  <br/>  
-  <a href="https://opensource.org/license/gpl-3"><img src="https://img.shields.io/badge/License-GPL_3.0-blue.svg?color=3F51B5&style=for-the-badge&label=License&logoColor=000000&labelColor=ececec" alt="License: AGPLv3"></a>
+<p align="center">
   <br/>
-  <a href="https://play.google.com/store/apps/details?id=com.scrolless.app"><img src="https://play.google.com/intl/en_us/badges/images/generic/en-play-badge.png" alt="Get it on Google Play" height="70"></a>
-  <br/>  
-  <br/>   
+  <a href="https://opensource.org/license/gpl-3"><img src="https://img.shields.io/badge/License-GPL_3.0-blue.svg?color=3F51B5&style=for-the-badge&label=License&logoColor=000000&labelColor=ececec" alt="License: GPL-3.0"></a>
+  <br/>
 </p>
 
-**Scrolless** is an open-source Android application designed to help users avoid excessive consumption of brain rot by blocking distracting content like Instagram Reels, TikTok, and YouTube Shorts. 
+**Scrolless (Instagram Reels Edition)** is a modified, offline-only fork of [Scrolless](https://github.com/DuarteBarbosaDev/Scrolless) focused specifically on blocking **Instagram Reels** while keeping direct messages usable and providing a **15-minute auto-resuming pause toggle**.
 
-Using Android's accessibility permissions, the app detects and blocks this type of content whenever it appears on the screen.
-Since the app requires accessibility permissions, which can have sketchy uses, Scrolless is fully open-source.
+Using Android's accessibility permissions, the app detects and closes Reels whenever they appear on screen. Because accessibility access is sensitive, this project is 100% open-source under **GNU GPL-3.0** and removes all network permissions (`INTERNET` and `ACCESS_NETWORK_STATE`).
 
+## Attribution & License Notice (GNU GPL-3.0)
+
+This repository is a modified derivative work licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)):
+
+- **Original upstream project:** [DuarteBarbosaDev/Scrolless](https://github.com/DuarteBarbosaDev/Scrolless)
+- **Instagram Reels fork base:** [kaanbynd/Scrolless](https://github.com/kaanbynd/Scrolless) (`instagram-reels-only` branch)
+- **Modified by this fork (`2026-12-13`, `audit-fixes`):** Hardened accessibility/backup security, fixed Instagram Reels & DM exemption edge cases, restored unit test compatibility, and added a 15-minute auto-resuming Pause/Resume toggle.
 
 ## Features
 
-- **Block All**  
-  Instantly block access to all supported platforms, including Instagram Reels, TikTok, YouTube Shorts, and Facebook Reels.
+- **Instagram Reels Blocker (`Block All`)**
+  Automatically exits Instagram Reels using Android's Accessibility Service while ignoring normal feed/explore browsing.
+- **15-Minute Auto-Resuming Pause Toggle**
+  Temporarily pauses blocking for 15 minutes with a live countdown (`Resume` / `Pause`), then automatically re-enables `Block All` when the timer expires (or immediately if you tap `Resume`).
+- **Keep Videos Sent in DMs**
+  Exempts Reels opened directly inside Instagram DMs (enabled by default), including when the soft keyboard is open to type a reply.
+- **Optional Stories Blocking**
+  Allows optionally including Instagram Stories in blocking via Settings.
+- **Offline & Privacy-Focused**
+  - `INTERNET` and `ACCESS_NETWORK_STATE` permissions removed at manifest level (`tools:node="remove"`).
+  - Accessibility Service `packageNames` permanently scoped to `com.instagram.android`.
+  - Android Backup disabled (`android:allowBackup="false"`).
+- **Local Usage Tracking**
+  Tracks Reels session durations locally on-device with Room (no telemetry, no ads, no analytics).
 
-- **Daily Limit**  
-  Set a daily limit for how long you can spend on supported platforms. Once the limit is reached, access is blocked for the rest of the day.
+## Changes Over Upstream & `kaanbynd/Scrolless` (`2026-12-13`)
 
-- **Live Brain Rot Timer**  
-  A real-time overlay timer tracks your session while watching Shorts or Reels, keeping you aware of your screen time.
+- **Security & Privacy Hardening:**
+  - Permanently restricted `ScrollessBlockAccessibilityService` `packageNames` to `BlockableApp.ENABLED` (`com.instagram.android`) and guarded foreground activity tracking against non-target packages.
+  - Set `android:allowBackup="false"` in `app/src/main/AndroidManifest.xml`.
+  - Fixed `android:settingsActivity` in `accessibility_service_config.xml` to `com.scrolless.app.ui.MainActivity`.
+  - Updated `.github/workflows/instagram-apk.yaml` to run `./gradlew spotlessCheck test` and reject APKs containing either `INTERNET` or `ACCESS_NETWORK_STATE`.
+- **Instagram Reels Reliability Fixes:**
+  - Kept `BlockableApp.resolvePackage()` pure and moved `BlockableApp.ENABLED` filtering into `ContentScanner` so existing domain/scanner unit tests continue passing.
+  - Tied `SessionTracker` open/close boundaries to `contentSession` lifecycle, added `BlockAll` fast-path without pre-block SQLite lag, and re-scheduled periodic checks after `GLOBAL_ACTION_BACK` for reliable retry/backoff.
+  - Fixed DM Reels cold-start race in `UserSettingsStoreImpl` and preserved DM exemption while the soft keyboard (`TYPE_INPUT_METHOD`) is open.
+  - Added Room `MIGRATION_12_13` and cleaned up disabled `Daily Limit` / `Time Interval` UI controls and EN/TR strings.
+- **15-Minute Auto-Resuming Pause Toggle:**
+  - Added a `Pause` / `Resume` toggle in `TodayBlockingControls`, `HomeViewModel`, `HomeScreen`, and `ScrollessBlockAccessibilityService` with a 15-minute automatic re-enable countdown.
 
-- **Pause**   
-  Pause the blocking feature for 5 minutes, allowing temporary access to the platforms.
+## Building from Source
 
-- **Interval Timer**  
-  Set intervals for usage and breaks, allowing controlled social media access throughout the day.
+Requirements: JDK 17+ (or Android Studio bundled JBR) and Android SDK.
 
-- **Usage Tracking**   
-  Keep track of how much time you’ve spent on Instagram Reels, TikTok, YouTube Shorts, and Facebook Reels.
+```bash
+./gradlew spotlessCheck test :app:assembleOssRelease
+```
 
-## Screenshots
-
-<p align="center">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/01-less-scrolling.png" alt="Less scrolling, more living" width="200">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/02-choose-your-cap.png" alt="Choose your daily limit" width="200">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/03-set-your-rhythm.png" alt="Set an interval timer" width="200">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/04-keep-the-chats.png" alt="Keep videos sent in DMs" width="200">
-</p>
-<p align="center">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/05-timeline-averages.png" alt="Daily timeline and weekday averages" width="200">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/06-usage-history.png" alt="Usage history" width="200">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/07-built-on-trust.png" alt="Open source, no ads, no tracking" width="200">
-</p>
+The unsigned/debug-signed OSS release APK is generated at `app/build/outputs/apk/oss/release/app-oss-release.apk` (`applicationId`: `com.kaanbynd.reelsblock`). For personal long-term installs, sign the release build with your own keystore via Android Studio or `ANDROID_RELEASE_KEYSTORE_*` environment variables.
 
 ## Troubleshooting
 
@@ -67,12 +78,7 @@ Some phones stop apps running in the background when you clear them from recent 
 
 More device-specific tips are at [dontkillmyapp.com](https://dontkillmyapp.com).
 
-# Architecture
+## Architecture & Credits
 
-Scrolless app architecture is inspired by the Google open source project [Jetcaster](https://github.com/android/compose-samples/tree/main/Jetcaster), published under the [Apache License](https://github.com/android/compose-samples/blob/main/LICENSE).
-
-Some icons used in this app are obtained from [Icons8](https://icons8.com).
-
-## Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=DuarteBarbosaDev/Scrolless&type=Date)](https://star-history.com/#DuarteBarbosaPT/Scrolless&Date)
+- Scrolless app architecture is inspired by the Google open source project [Jetcaster](https://github.com/android/compose-samples/tree/main/Jetcaster), published under the [Apache License](https://github.com/android/compose-samples/blob/main/LICENSE).
+- Some icons used in this app are obtained from [Icons8](https://icons8.com).
