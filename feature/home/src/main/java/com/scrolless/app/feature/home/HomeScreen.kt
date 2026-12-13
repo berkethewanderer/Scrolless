@@ -144,6 +144,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
@@ -205,7 +206,8 @@ fun HomeScreen(
     var showIntervalTimerDialog by remember { mutableStateOf(false) }
     var pendingIntervalBreak by remember { mutableLongStateOf(DEFAULT_INTERVAL_BREAK_MILLIS) }
     var pendingIntervalAllowance by remember { mutableLongStateOf(DEFAULT_INTERVAL_ALLOWANCE_MILLIS) }
-    val isPauseActive = false
+    val pauseRemainingMillis = rememberPauseRemainingTime(uiState.pauseUntilMillis)
+    val isPauseActive = pauseRemainingMillis > 0L
 
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -405,7 +407,7 @@ fun HomeScreen(
                 val shouldBypass = BuildConfig.DEBUG && debugBypassAccessibilityCheck
                 if (shouldBypass || context.isAccessibilityServiceEnabled(accessibilityServiceClass)) {
                     if (shouldPause) {
-                        Timber.i("Pause clicked -> pausing blocking for 5 minutes")
+                        Timber.i("Pause clicked -> pausing blocking for 15 minutes")
                     } else {
                         Timber.i("Pause clicked -> resuming blocking immediately")
                     }
@@ -588,8 +590,8 @@ private fun HomeContent(
     forceLegacyOverlay: Boolean = false,
     onForceLegacyOverlayChanged: (Boolean) -> Unit = {},
 ) {
-    val pauseRemainingMillis = 0L
-    val isPauseActive = false
+    val pauseRemainingMillis = rememberPauseRemainingTime(uiState.pauseUntilMillis)
+    val isPauseActive = pauseRemainingMillis > 0L
     val showDebugPanel = (BuildConfig.DEBUG && !ScreenshotMode.isEnabled) || LocalInspectionMode.current
     var isDebugExpanded by remember { mutableStateOf(false) }
     var sessionChunksExpanded by remember(uiState.usageAnalytics.selectedDate) { mutableStateOf(false) }
@@ -1074,6 +1076,35 @@ fun Modifier.dateSwipeGesture(
             }
         },
     )
+}
+
+@Composable
+private fun rememberPauseRemainingTime(pauseUntilMillis: Long): Long {
+    val isInspectionMode = LocalInspectionMode.current
+
+    fun calculateRemaining(): Long {
+        if (pauseUntilMillis <= 0L) return 0L
+        val delta = pauseUntilMillis - System.currentTimeMillis()
+        return delta.coerceAtLeast(0L)
+    }
+
+    var remaining by remember(pauseUntilMillis) {
+        mutableLongStateOf(calculateRemaining())
+    }
+
+    LaunchedEffect(pauseUntilMillis, isInspectionMode) {
+        if (pauseUntilMillis <= 0L || isInspectionMode) {
+            remaining = calculateRemaining()
+        } else {
+            while (isActive) {
+                remaining = calculateRemaining()
+                if (remaining <= 0L) break
+                delay(1_000L.milliseconds)
+            }
+        }
+    }
+
+    return remaining
 }
 
 @DevicePreviews

@@ -16,9 +16,16 @@
  */
 package com.scrolless.app.feature.home.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -29,11 +36,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonColors
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,13 +56,21 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.scrolless.app.core.model.BlockOption
 import com.scrolless.app.designsystem.component.AutoResizingText
 import com.scrolless.app.designsystem.theme.ScrollessTheme
 import com.scrolless.app.designsystem.tooling.DevicePreviews
+import com.scrolless.app.designsystem.util.rememberHapticHelper
+import com.scrolless.app.designsystem.util.toCountdownLabel
 import com.scrolless.app.feature.home.HomeUiState
 import com.scrolless.app.feature.home.R
 
@@ -73,13 +92,21 @@ fun TodayBlockingControls(
     val dailyLimitInteractionSource = remember { MutableInteractionSource() }
     val intervalInteractionSource = remember { MutableInteractionSource() }
 
+    val motionScheme = MaterialTheme.motionScheme
+    val expandIn = expandVertically(expandFrom = Alignment.Top, animationSpec = motionScheme.defaultSpatialSpec()) +
+        fadeIn(animationSpec = motionScheme.defaultEffectsSpec())
+    val shrinkOut = shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = motionScheme.defaultSpatialSpec()) +
+        fadeOut(animationSpec = motionScheme.defaultEffectsSpec())
+
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = motionScheme.defaultSpatialSpec()),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         FeatureButtonsRow(
             selectedOption = uiState.blockOption,
-            // Locked to Block All: tapping Block All still triggers the accessibility check if disabled.
+            // Locked to Block All: tapping Block All still triggers the accessibility check or resumes immediately.
             onBlockAllClick = { onBlockOptionSelected(BlockOption.BlockAll) },
             onDailyLimitClick = {},
             onIntervalTimerClick = {},
@@ -88,7 +115,105 @@ fun TodayBlockingControls(
             intervalInteractionSource = intervalInteractionSource,
         )
 
+        AnimatedVisibility(
+            visible = isBlockingActive || isPauseActive,
+            enter = expandIn,
+            exit = shrinkOut,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(modifier = Modifier.height(16.dp))
+
+                PauseButton(
+                    onTogglePause = onPauseToggle,
+                    isPaused = isPauseActive,
+                    remainingMillis = pauseRemainingMillis,
+                    pauseDurationMinutes = (uiState.pauseDurationMillis / 60_000L).toInt().coerceAtLeast(1),
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+@Composable
+fun PauseButton(
+    modifier: Modifier = Modifier,
+    onTogglePause: (Boolean) -> Unit,
+    isPaused: Boolean,
+    remainingMillis: Long,
+    pauseDurationMinutes: Int = 15,
+) {
+    val hapticHelper = rememberHapticHelper()
+
+    val iconRes = if (isPaused) R.drawable.ic_play else R.drawable.ic_pause
+    val buttonLabel = if (isPaused) {
+        stringResource(id = R.string.resume)
+    } else {
+        stringResource(id = R.string.pause)
+    }
+
+    Column(
+        modifier = modifier.wrapContentWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Touch and accessibility clicks share this, so both play the haptic
+        val togglePause = {
+            hapticHelper.playToggle(isPaused)
+            onTogglePause(!isPaused)
+        }
+        // Checked means paused, which morphs the button's shape and colours
+        ToggleButton(
+            checked = isPaused,
+            onCheckedChange = { togglePause() },
+            // The label already names the action (Pause or Resume), so announce a plain button, not "Resume, on"
+            modifier = Modifier.clearAndSetSemantics {
+                role = Role.Button
+                contentDescription = buttonLabel
+                onClick(label = buttonLabel) {
+                    togglePause()
+                    true
+                }
+            },
+            colors = ToggleButtonDefaults.colors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                checkedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                checkedContentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ),
+            // The button's own icon slot spaces the icon from the label
+            icon = {
+                Icon(
+                    painter = painterResource(id = iconRes),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+        ) {
+            Text(text = buttonLabel)
+        }
+
+        AnimatedContent(
+            targetState = isPaused,
+            modifier = Modifier.padding(top = 8.dp),
+            label = "pauseButtonSupportingText",
+        ) { paused ->
+            val text = if (paused) {
+                stringResource(id = R.string.pause_resumes_in, remainingMillis.toCountdownLabel())
+            } else {
+                stringResource(id = R.string.pause_duration_hint, pauseDurationMinutes)
+            }
+            Text(
+                text = text,
+                color = if (paused) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f)
+                },
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 

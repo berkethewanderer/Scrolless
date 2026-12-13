@@ -103,6 +103,7 @@ class HomeViewModel @Inject constructor(
         private val REVIEW_PROMPT_DELAY_MILLIS = TimeUnit.MINUTES.toMillis(5) // Show review popup after 5 minutes
         private const val REVIEW_PROMPT_MAX_ATTEMPTS = 3
         private val REVIEW_PROMPT_RETRY_DELAY_MILLIS = TimeUnit.DAYS.toMillis(1)
+        val AUTO_RESUME_PAUSE_DURATION_MILLIS = TimeUnit.MINUTES.toMillis(15)
     }
 
     init {
@@ -184,26 +185,29 @@ class HomeViewModel @Inject constructor(
 
     val uiState: StateFlow<HomeUiState> = combine(
         usageSnapshot,
+        userSettingsStore.getPauseUntil(),
         requestReview,
         onboardingFlags,
         analyticsSnapshot,
         _selectedAveragePeriod,
     ) {
             usage,
+            pauseUntil,
             requestReview,
             (hasSeenAccessibilityExplainer, hasSeenBackgroundSetup),
             analytics,
             averagePeriod,
         ->
 
-        // This build is locked to Block All without pausing, matching the accessibility service.
+        // This build stays in Block All mode, with a 15-minute timed pause toggle.
         HomeUiState(
             blockOption = BlockOption.BlockAll,
             settings = usage.blockingConfig.settings,
             intervalUsage = usage.blockingConfig.intervalUsage,
             currentUsage = usage.currentUsage,
             progress = 0,
-            pauseUntilMillis = 0L,
+            pauseUntilMillis = pauseUntil,
+            pauseDurationMillis = AUTO_RESUME_PAUSE_DURATION_MILLIS,
             requestReview = requestReview,
             hasSeenAccessibilityExplainer = hasSeenAccessibilityExplainer,
             hasSeenBackgroundSetup = hasSeenBackgroundSetup,
@@ -234,9 +238,14 @@ class HomeViewModel @Inject constructor(
     }
 
     fun onPauseToggle(shouldPause: Boolean) {
-        Timber.i("Pause toggle ignored (requested=%s); pausing is disabled", shouldPause)
+        Timber.i("Pause toggled: shouldPause=%s (duration=%d ms)", shouldPause, AUTO_RESUME_PAUSE_DURATION_MILLIS)
         viewModelScope.launch {
-            userSettingsStore.setPauseUntil(0L)
+            val pauseUntil = if (shouldPause) {
+                System.currentTimeMillis() + AUTO_RESUME_PAUSE_DURATION_MILLIS
+            } else {
+                0L
+            }
+            userSettingsStore.setPauseUntil(pauseUntil)
         }
     }
 
@@ -394,7 +403,7 @@ data class HomeUiState(
     val progress: Int = 0,
     val requestReview: Boolean = false,
     val pauseUntilMillis: Long = 0L,
-    val pauseDurationMillis: Long = 5 * 60 * 1000L,
+    val pauseDurationMillis: Long = 15 * 60 * 1000L,
     val hasSeenAccessibilityExplainer: Boolean = false,
 
     /**

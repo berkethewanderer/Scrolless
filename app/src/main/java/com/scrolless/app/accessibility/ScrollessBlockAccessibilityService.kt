@@ -176,9 +176,15 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
     /** Whether videos received in direct messages are exempt from blocking, or null until loaded. */
     private var currentAllowVideosSentByDm: Boolean? = null
 
-    /** True if blocking is currently skipped due to a DM exemption. */
+    /** Timestamp until which blocking is temporarily paused. */
+    @Volatile
+    private var pauseUntilMillis: Long = 0L
+
+    private fun isPauseActive(now: Long = System.currentTimeMillis()): Boolean = pauseUntilMillis > now
+
+    /** True if blocking is currently skipped due to an active pause or a DM exemption. */
     private val isBlockingSuppressed: Boolean
-        get() = contentSession?.blockingSuppressed == true
+        get() = isPauseActive() || contentSession?.blockingSuppressed == true
 
     /** Currently tracked target app in the foreground, or null if unrelated. */
     private var currentForegroundBrainRotApp: ResolvedBlockableApp? = null
@@ -202,10 +208,11 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
         val elapsed = System.currentTimeMillis() - session.startedAtMillis
 
         if (isBlockingSuppressed) {
-            // While suppressed, continue scheduling so usage and timer overlay stay current.
+            // While paused or suppressed, continue scheduling so usage, timer overlay, and auto-resume stay current.
             Timber.v(
-                "Periodic check skipped: elapsed=%d ms, suppressed=%b",
+                "Periodic check skipped: elapsed=%d ms, paused=%b, suppressed=%b",
                 elapsed,
+                isPauseActive(),
                 session.blockingSuppressed,
             )
             mainHandler.postDelayed(videoCheckRunnable, 1000)
@@ -297,6 +304,14 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
                 userSettingsStore.getIncludeStories().collect {
                     currentIncludeStories = it
                     refreshDetectedContent()
+                    reconsiderVisibleContent()
+                }
+            }
+
+            // Apply a 15-minute pause or manual resume immediately without waiting for a new app event.
+            launch {
+                userSettingsStore.getPauseUntil().collect { newPauseUntil ->
+                    pauseUntilMillis = newPauseUntil
                     reconsiderVisibleContent()
                 }
             }
@@ -477,7 +492,7 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
      */
     private fun onBlockedContentEntered() {
         val session = viewingSession ?: return
-        Timber.d("Entered blocked content at %d (app=%s)", session.startedAtMillis, session.app)
+        Timber.d("Entered blocked content at %d (app=%s, paused=%b)", session.startedAtMillis, session.app, isPauseActive())
         // Track session boundaries around contentSession because packageNames stays restricted to Instagram.
         sessionTracker.onAppOpen(session.app.app)
 
@@ -522,7 +537,8 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
 
             if (isBlockingSuppressed) {
                 Timber.d(
-                    "Skipping blocking check on enter, but tracking usage (suppressed=%b)",
+                    "Skipping blocking check on enter, but tracking usage (paused=%b, suppressed=%b)",
+                    isPauseActive(),
                     session.blockingSuppressed,
                 )
             } else {
