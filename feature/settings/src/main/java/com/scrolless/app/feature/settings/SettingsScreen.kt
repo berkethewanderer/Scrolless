@@ -17,7 +17,6 @@
 package com.scrolless.app.feature.settings
 
 import android.content.res.Configuration
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,9 +37,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -48,14 +44,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,7 +60,6 @@ import com.scrolless.app.designsystem.theme.LocalSharedTransitionScope
 import com.scrolless.app.designsystem.theme.SETTINGS_TRANSITION_KEY
 import com.scrolless.app.designsystem.theme.ScrollessTheme
 import com.scrolless.app.designsystem.util.rememberHapticHelper
-import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(modifier: Modifier = Modifier, onNavigateBack: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
@@ -78,7 +68,6 @@ fun SettingsScreen(modifier: Modifier = Modifier, onNavigateBack: () -> Unit, vi
     SettingsScreenContent(
         modifier = modifier,
         uiState = uiState,
-        onPauseDurationChange = viewModel::onPauseDurationChange,
         onAllowVideosSentByDmChange = viewModel::onAllowVideosSentByDmChange,
         onTimerOverlayEnabledChange = viewModel::onTimerOverlayEnabledChange,
         onIncludeStoriesChange = viewModel::onIncludeStoriesChange,
@@ -90,7 +79,6 @@ fun SettingsScreen(modifier: Modifier = Modifier, onNavigateBack: () -> Unit, vi
 private fun SettingsScreenContent(
     modifier: Modifier = Modifier,
     uiState: SettingsUiState,
-    onPauseDurationChange: (Int) -> Unit,
     onAllowVideosSentByDmChange: (Boolean) -> Unit,
     onTimerOverlayEnabledChange: (Boolean) -> Unit,
     onIncludeStoriesChange: (Boolean) -> Unit,
@@ -224,91 +212,6 @@ private fun SettingsDivider(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PauseDurationItem(pauseDurationMinutes: Int, onPauseDurationChange: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val hapticHelper = rememberHapticHelper()
-    var sliderValue by remember(pauseDurationMinutes) {
-        mutableIntStateOf(pauseDurationMinutes)
-    }
-    val sliderState = remember(pauseDurationMinutes) {
-        SliderState(value = pauseDurationMinutes.toFloat(), steps = 13, trackRange = 1f..15f)
-    }
-    val sliderTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-    val valueLabel = pluralStringResource(R.plurals.settings_pause_duration_value, sliderValue, sliderValue)
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.settings_pause_duration_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            SettingsValuePill(
-                text = valueLabel,
-            )
-        }
-        Text(
-            text = stringResource(R.string.settings_pause_duration_description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Slider(
-            state = sliderState,
-            onValueChange = {
-                sliderState.value = it
-                val newValue = it.roundToInt()
-                if (newValue != sliderValue) {
-                    hapticHelper.playTick()
-                }
-                sliderValue = newValue
-            },
-            onValueChangeFinished = {
-                if (sliderValue != pauseDurationMinutes) {
-                    hapticHelper.playConfirm()
-                    onPauseDurationChange(sliderValue)
-                }
-            },
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = sliderTrackColor,
-                activeTickColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.56f),
-                inactiveTickColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f),
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
-        )
-    }
-}
-
-@Composable
-private fun SettingsValuePill(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onPrimaryContainer,
-        maxLines = 1,
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.primaryContainer)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-    )
-}
-
-@Composable
 private fun AllowVideosSentByDmItem(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     SettingsSwitchItem(
         title = stringResource(R.string.settings_allow_videos_sent_by_dms_title),
@@ -395,8 +298,7 @@ private fun SettingsSwitchItem(
 private fun SettingsScreenPreview() {
     ScrollessTheme {
         SettingsScreenContent(
-            uiState = SettingsUiState(pauseDurationMinutes = 5, timerOverlayEnabled = true),
-            onPauseDurationChange = {},
+            uiState = SettingsUiState(timerOverlayEnabled = true),
             onNavigateBack = {},
             onAllowVideosSentByDmChange = {},
             onTimerOverlayEnabledChange = {},

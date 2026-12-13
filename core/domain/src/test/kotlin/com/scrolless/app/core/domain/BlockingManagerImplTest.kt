@@ -18,6 +18,7 @@ package com.scrolless.app.core.domain
 
 import com.scrolless.app.core.blocking.BlockingManagerImpl
 import com.scrolless.app.core.blocking.time.TimeProvider
+import com.scrolless.app.core.domain.utils.TestSchedulerTimeProvider
 import com.scrolless.app.core.model.BlockOption
 import com.scrolless.app.core.model.BlockableApp
 import com.scrolless.app.core.model.BlockingConfig
@@ -28,8 +29,11 @@ import com.scrolless.app.core.repository.BlockingConfigRepository
 import com.scrolless.app.core.repository.SessionTracker
 import java.time.LocalDate
 import java.time.LocalDateTime
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,8 +93,35 @@ class BlockingManagerImplTest {
         assertTrue(manager.onEnterBlockedContent(dailyUsageMillis = 30_000L))
     }
 
+    @Test
+    fun `BlockAll periodic checks retry with backoff without querying daily usage`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val schedulerManager = BlockingManagerImpl(
+            sessionTracker,
+            NoopBlockingConfigRepository(),
+            TestSchedulerTimeProvider(dispatcher.scheduler),
+        )
+        schedulerManager.init(BlockOption.BlockAll, BlockingSettings())
+
+        assertTrue(schedulerManager.onEnterBlockedContent(0L))
+        assertTrue(schedulerManager.shouldBlockContent())
+        assertEquals(BlockingResult.BlockNow, schedulerManager.onPeriodicCheck(1_000L))
+        assertEquals(BlockingResult.BlockNow, schedulerManager.onPeriodicCheck(2_000L))
+        assertEquals(BlockingResult.Continue, schedulerManager.onPeriodicCheck(3_000L))
+
+        delay(1_500.milliseconds)
+        assertEquals(BlockingResult.BlockNow, schedulerManager.onPeriodicCheck(4_500L))
+        assertEquals(0, sessionTracker.dailyUsageQueries)
+    }
+
     private class FakeSessionTracker(private val dailyUsageMillis: Long) : SessionTracker {
-        override suspend fun getDailyUsage(): Long = dailyUsageMillis
+        var dailyUsageQueries = 0
+            private set
+
+        override suspend fun getDailyUsage(): Long {
+            dailyUsageQueries++
+            return dailyUsageMillis
+        }
         override suspend fun addToDailyUsage(sessionTime: Long, app: BlockableApp) = Unit
         override fun onAppOpen(app: BlockableApp) = Unit
         override fun onAppClose() = Unit

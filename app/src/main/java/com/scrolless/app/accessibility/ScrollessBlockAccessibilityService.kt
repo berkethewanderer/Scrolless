@@ -31,6 +31,7 @@ import com.scrolless.app.core.model.BlockOption
 import com.scrolless.app.core.model.BlockableApp
 import com.scrolless.app.core.model.BlockingConfig
 import com.scrolless.app.core.model.BlockingResult
+import com.scrolless.app.core.model.BlockingSettings
 import com.scrolless.app.core.model.ContentBlockAction
 import com.scrolless.app.core.model.ResolvedBlockableApp
 import com.scrolless.app.core.repository.BlockingConfigRepository
@@ -45,6 +46,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -162,26 +164,21 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
     private val viewingSession: ContentSession?
         get() = contentSession?.takeUnless { it.isCovered }
 
+    /** Active collector job launched in [onServiceConnected], cancelled on re-entry. */
+    private var serviceCollectorsJob: Job? = null
+
     /** Whether the user enabled the floating timer overlay in settings. */
     private var currentTimerOverlayEnabled: Boolean = false
 
     /** Whether Stories participate in usage tracking and blocking. */
     private var currentIncludeStories: Boolean = false
 
-    /** Whether videos received in direct messages are exempt from blocking. */
-    private var currentAllowVideosSentByDm: Boolean = false
+    /** Whether videos received in direct messages are exempt from blocking, or null until loaded. */
+    private var currentAllowVideosSentByDm: Boolean? = null
 
-    /** Timestamp until which blocking is temporarily paused. */
-    @Volatile
-    private var pauseUntilMillis: Long = 0L
-
-    // Pausing is disabled in this build: a saved pause never lets Reels through.
-    @Suppress("UNUSED_PARAMETER", "FunctionOnlyReturningConstant")
-    private fun isPauseActive(now: Long = System.currentTimeMillis()): Boolean = false
-
-    /** True if blocking is currently skipped due to an active pause or DM exemption. */
+    /** True if blocking is currently skipped due to a DM exemption. */
     private val isBlockingSuppressed: Boolean
-        get() = isPauseActive() || contentSession?.blockingSuppressed == true
+        get() = contentSession?.blockingSuppressed == true
 
     /** Currently tracked target app in the foreground, or null if unrelated. */
     private var currentForegroundBrainRotApp: ResolvedBlockableApp? = null
@@ -205,11 +202,10 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
         val elapsed = System.currentTimeMillis() - session.startedAtMillis
 
         if (isBlockingSuppressed) {
-            // While paused or suppressed, continue scheduling so usage and timer overlay stay current.
+            // While suppressed, continue scheduling so usage and timer overlay stay current.
             Timber.v(
-                "Periodic check skipped: elapsed=%d ms, paused=%b, suppressed=%b",
+                "Periodic check skipped: elapsed=%d ms, suppressed=%b",
                 elapsed,
-                isPauseActive(),
                 session.blockingSuppressed,
             )
             mainHandler.postDelayed(videoCheckRunnable, 1000)
@@ -250,61 +246,59 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
         // Start with restricted configuration to save battery
         refreshServiceConfig()
 
-        // The user may have just enabled accessibility in Android Settings; bring them back once.
-        // Only honored right after connecting (the window covers a cold start loading the flag
-        // from the database), so setting the flag while already running doesn't consume it early.
-        serviceScope.launch {
-            val waiting = withTimeoutOrNull(WAITING_FOR_ACCESSIBILITY_WINDOW) {
-                userSettingsStore.getWaitingForAccessibility().first { it }
+        // Cancel any prior collectors if the system reconnects the same service instance.
+        serviceCollectorsJob?.cancel()
+        serviceCollectorsJob = serviceScope.launch {
+            // The user may have just enabled accessibility in Android Settings; bring them back once.
+            // Only honored right after connecting (the window covers a cold start loading the flag
+            // from the database), so setting the flag while already running doesn't consume it early.
+            launch {
+                val waiting = withTimeoutOrNull(WAITING_FOR_ACCESSIBILITY_WINDOW) {
+                    userSettingsStore.getWaitingForAccessibility().first { it }
+                }
+                if (waiting == true) {
+                    Timber.i("Bringing app to foreground")
+                    bringAppToForeground()
+                    userSettingsStore.setWaitingForAccessibility(false)
+                } else {
+                    Timber.i("Skipping bringing app to foreground")
+                }
             }
-            if (waiting == true) {
-                Timber.i("Bringing app to foreground")
-                bringAppToForeground()
-                userSettingsStore.setWaitingForAccessibility(false)
-            } else {
-                Timber.i("Skipping bringing app to foreground")
-            }
-        }
 
-        serviceScope.launch {
-            // Usage changes constantly; only the mode and its settings need a new handler.
-            blockingConfigRepository.observeConfig()
-                .map { it.activeOption to it.settings }
-                .distinctUntilChanged()
-                .collect { (option, settings) ->
-                    // This build is locked to Block All, whatever option is stored.
-                    Timber.d("Blocking option changed: %s (forcing BlockAll)", option)
-                    blockingManager.init(BlockOption.BlockAll, settings)
+            launch {
+                // Initialize BlockAll immediately before DB config emits so cold-start Reels block right away.
+                blockingManager.init(BlockOption.BlockAll, BlockingSettings())
+                // Usage changes constantly; only the mode and its settings need a new handler.
+                blockingConfigRepository.observeConfig()
+                    .map { it.activeOption to it.settings }
+                    .distinctUntilChanged()
+                    .collect { (option, settings) ->
+                        // This build is locked to Block All, whatever option is stored.
+                        Timber.d("Blocking option changed: %s (forcing BlockAll)", option)
+                        blockingManager.init(BlockOption.BlockAll, settings)
+                        reconsiderVisibleContent()
+                    }
+            }
+
+            launch {
+                userSettingsStore.getTimerOverlayEnabled().collect { currentTimerOverlayEnabled = it }
+            }
+
+            // Re-detect an open video when the DM preference changes, then apply the new decision.
+            launch {
+                userSettingsStore.getAllowVideosSentByDm().collect {
+                    currentAllowVideosSentByDm = it
+                    refreshDetectedContent()
                     reconsiderVisibleContent()
                 }
-        }
-
-        serviceScope.launch {
-            userSettingsStore.getTimerOverlayEnabled().collect { currentTimerOverlayEnabled = it }
-        }
-
-        // Re-detect an open video when the DM preference changes, then apply the new decision.
-        serviceScope.launch {
-            userSettingsStore.getAllowVideosSentByDm().collect {
-                currentAllowVideosSentByDm = it
-                refreshDetectedContent()
-                reconsiderVisibleContent()
             }
-        }
 
-        serviceScope.launch {
-            userSettingsStore.getIncludeStories().collect {
-                currentIncludeStories = it
-                refreshDetectedContent()
-                reconsiderVisibleContent()
-            }
-        }
-
-        // Apply a pause immediately, even if the app has not sent a new screen event.
-        serviceScope.launch {
-            userSettingsStore.getPauseUntil().collect { newPauseUntil ->
-                pauseUntilMillis = newPauseUntil
-                reconsiderVisibleContent()
+            launch {
+                userSettingsStore.getIncludeStories().collect {
+                    currentIncludeStories = it
+                    refreshDetectedContent()
+                    reconsiderVisibleContent()
+                }
             }
         }
     }
@@ -348,12 +342,11 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Updates package filtering so we listen broadly while an app is open to detect exits,
-     * or narrowly when idle to save battery.
+     * Keeps accessibility event filtering restricted to enabled target packages and ensures
+     * interactive windows stay available for visibility checks.
      */
     private fun refreshServiceConfig() {
-        // Listen beyond Instagram only while a Reel is on screen, to notice the user leaving it.
-        updateServiceConfig(contentSession != null)
+        updateServiceConfig()
     }
 
     /**
@@ -368,18 +361,23 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
         }
 
         // TYPE_WINDOW_STATE_CHANGED also triggers for dialogs, popups, and keyboards.
-        // Only record components ending in "Activity" so transient UI does not overwrite the active screen.
+        // Only record components ending in "Activity" for enabled apps so transient or external UI never leaks here.
+        val eventPackage = event.packageName?.toString()
         val className = event.className?.toString()
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && className?.endsWith("Activity") == true) {
-            currentActivity = event.packageName?.let { ComponentName(it.toString(), className) }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            className?.endsWith("Activity") == true &&
+            isEnabledPackage(eventPackage)
+        ) {
+            currentActivity = ComponentName(requireNotNull(eventPackage), className)
         }
 
         val scan = contentScanner.scan(
-            event.packageName?.toString(),
-            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED,
-            contentSession?.app,
-            currentForegroundBrainRotApp,
-            contentSession?.takeIf { it.isCovered }?.content?.cover,
+            eventPackage = eventPackage,
+            windowsChanged = event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            trackedApp = contentSession?.app,
+            foregroundApp = currentForegroundBrainRotApp,
+            activeCover = contentSession?.takeIf { it.isCovered }?.content?.cover,
+            previousBlockingSuppressed = contentSession?.blockingSuppressed == true,
         )
         if (scan.trackedAppExited) handleTrackedAppExit("covered app lost foreground")
         val userActiveApp = scan.foregroundApp
@@ -413,7 +411,6 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
 
         if (previousApp != null) {
             Timber.v("*** User appears to have left a brain rot app: %s (%s)", previousApp.app.name, previousApp.packageId)
-            sessionTracker.onAppClose()
             // When exiting to an unmonitored screen (e.g. launcher or home), reset the saved activity
             if (nextApp == null && currentActivity?.packageName == previousApp.packageId) {
                 currentActivity = null
@@ -422,7 +419,6 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
 
         if (nextApp != null) {
             Timber.v("**** User appears to have entered a brain rot app: %s (%s)", nextApp.app.name, nextApp.packageId)
-            sessionTracker.onAppOpen(nextApp.app)
         }
 
         currentForegroundBrainRotApp = nextApp
@@ -440,10 +436,14 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
             "Service state at destroy: hasContentSession=%b, viewingApp=%s",
             contentSession != null, viewingSession?.app,
         )
+        if (contentSession != null && ::sessionTracker.isInitialized) {
+            sessionTracker.onAppClose()
+        }
         stopPeriodicCheck()
         mainHandler.removeCallbacks(coveredContentCheck)
         blockedContentOverlayManager.hide()
         timerOverlayManager.cleanup()
+        serviceCollectorsJob?.cancel()
         serviceScope.cancel()
     }
 
@@ -477,18 +477,27 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
      */
     private fun onBlockedContentEntered() {
         val session = viewingSession ?: return
-        Timber.d("Entered blocked content at %d (app=%s, paused=%b)", session.startedAtMillis, session.app, isPauseActive())
+        Timber.d("Entered blocked content at %d (app=%s)", session.startedAtMillis, session.app)
+        // Track session boundaries around contentSession because packageNames stays restricted to Instagram.
+        sessionTracker.onAppOpen(session.app.app)
 
-        // Expand service scope to detect when user leaves the app (e.g. to launcher)
         refreshServiceConfig()
 
         startPeriodicCheck()
 
         serviceScope.launch {
+            // Fast-path immediate blocking when not suppressed so BlockAll fires without SQLite lag.
+            if (!isBlockingSuppressed && blockingManager.onEnterBlockedContent(0L)) {
+                if (viewingSession !== session) return@launch
+                Timber.i("Blocking on enter")
+                enforceBlocking(session)
+                return@launch
+            }
+
             // Load timer settings alongside usage so displaying the timer does not add another wait.
             val timerConfig = if (currentTimerOverlayEnabled) async { loadTimerConfig() } else null
             val dailyUsageMillis = sessionTracker.getDailyUsage()
-            // Share this usage reading with the timer, including during a pause or DM exemption.
+            // Share this usage reading with the timer, including during a DM exemption.
             val shouldBlock = blockingManager.onEnterBlockedContent(dailyUsageMillis)
             // Reading the limit may take time. Ignore the answer if the user has already left.
             if (viewingSession !== session) return@launch
@@ -513,8 +522,7 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
 
             if (isBlockingSuppressed) {
                 Timber.d(
-                    "Skipping blocking check on enter, but tracking usage (paused=%b, suppressed=%b)",
-                    isPauseActive(),
+                    "Skipping blocking check on enter, but tracking usage (suppressed=%b)",
                     session.blockingSuppressed,
                 )
             } else {
@@ -567,6 +575,9 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
         val finished = session?.finish(System.currentTimeMillis())
         stopPeriodicCheck()
         mainHandler.removeCallbacks(coveredContentCheck)
+        if (session != null) {
+            sessionTracker.onAppClose()
+        }
         // Keep an attached cover during app switching, but remove it when changing screens in the app.
         if (hadCover) {
             if (appLeft) {
@@ -609,7 +620,16 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
     private suspend fun enforceBlocking(session: ContentSession) {
         if (viewingSession !== session || isBlockingSuppressed) return
         when (val action = session.content.blockAction) {
-            is ContentBlockAction.PerformGlobalAction -> performGlobalAction(action.action)
+            is ContentBlockAction.PerformGlobalAction -> {
+                val performed = performGlobalAction(action.action)
+                if (!performed) {
+                    Timber.w("Global action %d failed; keeping periodic check active", action.action)
+                }
+                // Keep periodic checks active so BlockAll retries if Back failed or only dismissed a sheet.
+                if (viewingSession === session) {
+                    startPeriodicCheck()
+                }
+            }
 
             ContentBlockAction.CoverVideoRegion -> {
                 // The user may have switched apps while we were waiting for the blocking decision.
@@ -661,7 +681,11 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
             return
         }
         val activeCover = session?.takeIf { it.isCovered }?.content?.cover
-        val content = contentScanner.findVisibleBlockedContent(app, activeCover)
+        val content = contentScanner.findVisibleBlockedContent(
+            blockableApp = app,
+            activeCover = activeCover,
+            previousBlockingSuppressed = session?.blockingSuppressed == true,
+        )
         if (content != null) {
             onBlockedContentDetected(content)
         } else if (session != null) {
@@ -700,35 +724,29 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Updates accessibility event filtering.
-     *
-     * @param listenToAll If true, listens to all packages to detect exits; if false, filters to target apps to save battery.
+     * Restricts accessibility event filtering to enabled target packages while ensuring
+     * interactive windows stay available for visibility checks.
      */
-    private fun updateServiceConfig(listenToAll: Boolean) {
+    private fun updateServiceConfig() {
         val info = serviceInfo ?: return
 
         // Do not delay Home/app-switching events while covered, or the old screen cover can linger.
         info.notificationTimeout = if (contentSession?.isCovered == true) 0L else DEFAULT_NOTIFICATION_TIMEOUT_MS
-
-        if (listenToAll) {
-            info.packageNames = null // Listen to all
-            Timber.d("Expanded service configuration to listen to all packages")
-
-            // Ensure windows are available for visibility-based exit checks.
-            info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-        } else {
-            info.packageNames = BlockableApp.ENABLED.flatMap { it.getPackageIds() }.toTypedArray()
-            Timber.d("Restricted service configuration to target packages only")
-        }
+        info.packageNames = allowedPackageNames()
+        info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        Timber.d("Restricted service configuration to target packages only")
         serviceInfo = info
     }
 
     /** Reopens Scrolless after the user grants accessibility permissions in system settings. */
     private fun bringAppToForeground() {
         try {
-            val intent = packageManager.getLaunchIntentForPackage(packageName)
-            intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            val intent = packageManager.getLaunchIntentForPackage(packageName) ?: run {
+                Timber.w("Failed to bring app to foreground: launch intent is null")
+                return
+            }
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             startActivity(intent)
             Timber.i("Successfully launched app to foreground")
         } catch (e: Exception) {
@@ -736,7 +754,7 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
         }
     }
 
-    private companion object {
+    internal companion object {
         /** Default event debounce timeout in ms (matches android:notificationTimeout in accessibility_service_config.xml). */
         const val DEFAULT_NOTIFICATION_TIMEOUT_MS = 250L
 
@@ -745,5 +763,11 @@ class ScrollessBlockAccessibilityService : AccessibilityService() {
 
         /** How long after connecting the service will bring the app back if it was waiting. */
         val WAITING_FOR_ACCESSIBILITY_WINDOW = 5.seconds
+
+        internal fun allowedPackageNames(): Array<String> =
+            BlockableApp.ENABLED.flatMap { it.getPackageIds() }.toTypedArray()
+
+        internal fun isEnabledPackage(packageName: String?): Boolean =
+            packageName != null && BlockableApp.ENABLED.any { it.resolvePackage(packageName) != null }
     }
 }

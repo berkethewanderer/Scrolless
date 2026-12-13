@@ -45,8 +45,8 @@
     <string name="go_to_accessibility_settings">Erişilebilirlik ayarlarına git</string>
     <string name="help">Yardım</string>
     <string name="help_dialog_title">Scrolless çalışmıyor mu\?</string>
-    <string name="help_step1_description">Ana ekrandan engelleme seçeneklerinden birini seç</string>
-    <string name="help_step1_title">Engelleme seçeneğini belirle</string>
+    <string name="help_step1_description">Tümünü engelle etkinken Instagram Reels videoları otomatik olarak engellenir.</string>
+    <string name="help_step1_title">Engelleme modu</string>
     <string name="help_step2_description">Engelleme çalışmıyorsa, erişilebilirlik hizmetini devre dışı bırakıp tekrar etkinleştir. Ayrıca Scrolless\'ın arka planda çalışmasına izin ver: Otomatik başlatmayı aç (Xiaomi, POCO, Redmi ve benzeri telefonlar) ve pil kullanımını \"Kısıtlanmamış\" olarak ayarla.</string>
     <string name="help_step2_title">Sorun giderme</string>
     <string name="help_step3_description">Hâlâ sorun mu yaşıyorsun\? Yardım etmek için buradayız! GitHub depomuzdan bize ulaşmak için aşağıdaki düğmeyi kullan.</string>
@@ -69,8 +69,8 @@
     <string name="interval_timer_dialog_title">Aralık zamanlayıcısını yapılandır</string>
     <string name="interval_timer_next_reset_in">%1$s içinde sıfırlanır</string>
     <string name="limit_chip">%1$s sınırı</string>
-    <string name="next_step_1">Bir engelleme modu seç</string>
-    <string name="next_step_2">Günlük sınır özelliğini dene ve zamanlayıcı yer paylaşımını etkinleştir</string>
+    <string name="next_step_1">Instagram Reels engelleme Tümünü engelle modunda etkindir</string>
+    <string name="next_step_2">DM Reels videolarına izin vermek veya Hikâyeleri dahil etmek için Ayarlar\'ı aç</string>
     <string name="next_steps_title">Sonraki adımlar</string>
     <string name="pause">Duraklat</string>
     <string name="pause_duration_hint">Engellemeyi %1$d dakika duraklatır</string>

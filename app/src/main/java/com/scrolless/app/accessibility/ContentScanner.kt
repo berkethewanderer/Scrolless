@@ -40,9 +40,10 @@ import com.scrolless.app.ui.overlay.ContentCoverTarget
 internal class ContentScanner(
     private val service: AccessibilityService,
     private val windowAttachedCover: () -> Boolean,
-    private val allowVideosSentByDm: () -> Boolean,
+    private val allowVideosSentByDm: () -> Boolean?,
     private val includeStories: () -> Boolean,
     private val currentActivity: () -> ComponentName? = { null },
+    private val enabledApps: Set<BlockableApp> = BlockableApp.ENABLED,
 ) {
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private val useWindowAttachedCover
@@ -78,6 +79,7 @@ internal class ContentScanner(
         trackedApp: ResolvedBlockableApp?,
         foregroundApp: ResolvedBlockableApp?,
         activeCover: ContentCover? = null,
+        previousBlockingSuppressed: Boolean = false,
     ): Result {
         val appWindows = AppWindows(service.windows)
         val trackedAppExited = trackedApp?.coverDetector != null && !appWindows.isVisible(trackedApp)
@@ -104,7 +106,14 @@ internal class ContentScanner(
         // Prioritize activeApp.packageId so events from system UI or keyboards don't skip detection.
         val targetPackageId = activeApp?.packageId ?: packageId
         val content = root?.let {
-            detectBlockedContent(targetPackageId, it, appWindows, remainingTrackedApp, activeCover)
+            detectBlockedContent(
+                targetPackageId,
+                it,
+                appWindows,
+                remainingTrackedApp,
+                activeCover,
+                previousBlockingSuppressed,
+            )
         }
         return Result(activeApp, trackedAppExited, root != null, content)
     }
@@ -115,6 +124,7 @@ internal class ContentScanner(
             return appWindows.roots.values.firstOrNull { it?.packageName?.toString() == activeApp.packageId }
         }
         return service.rootInActiveWindow
+            ?: activeApp?.let { app -> appWindows.roots.values.firstOrNull { it?.packageName?.toString() == app.packageId } }
     }
 
     private fun resolveForegroundBrainRotApp(
@@ -123,7 +133,7 @@ internal class ContentScanner(
         currentForegroundBrainRotApp: ResolvedBlockableApp?,
     ): ResolvedBlockableApp? {
 
-        val eventApp = BlockableApp.entries.firstNotNullOfOrNull { app ->
+        val eventApp = enabledApps.firstNotNullOfOrNull { app ->
             app.resolvePackage(packageId)?.let { ResolvedBlockableApp(app, it) }
         }
         // Keyboard/system events may arrive while the tracked app remains visible.
@@ -137,17 +147,18 @@ internal class ContentScanner(
         appWindows: AppWindows,
         trackedApp: ResolvedBlockableApp?,
         activeCover: ContentCover? = null,
+        previousBlockingSuppressed: Boolean = false,
     ): DetectedBlockedContent? {
         // Check each app/root pair once, including variants that share a package.
         val apps = buildList {
             trackedApp?.let(::add)
-            BlockableApp.entries.forEach { app -> app.resolvePackage(packageId)?.let { add(ResolvedBlockableApp(app, it)) } }
+            enabledApps.forEach { app -> app.resolvePackage(packageId)?.let { add(ResolvedBlockableApp(app, it)) } }
         }.distinct()
         val roots = (listOf(rootNode) + appWindows.roots.values.filterNotNull()).distinct()
         return apps.firstNotNullOfOrNull { app ->
             // Only an existing session may fall back behind a keyboard or another active window.
             val candidates = if (app == trackedApp) roots else listOf(rootNode)
-            candidates.firstNotNullOfOrNull { it.detectContent(app, appWindows, activeCover) }
+            candidates.firstNotNullOfOrNull { it.detectContent(app, appWindows, activeCover, previousBlockingSuppressed) }
         }
     }
 
@@ -164,6 +175,7 @@ internal class ContentScanner(
         blockableApp: ResolvedBlockableApp,
         appWindows: AppWindows,
         activeCover: ContentCover? = null,
+        previousBlockingSuppressed: Boolean = false,
     ): DetectedBlockedContent? {
 
         // We inspect several windows, so first make sure this node belongs to the app we want.
@@ -186,7 +198,7 @@ internal class ContentScanner(
         // Keep tracking detected content even when the user's DM setting allows it through.
         return DetectedBlockedContent(
             app = blockableApp,
-            blockingSuppressed = shouldSuppressBlocking(blockableApp, cover),
+            blockingSuppressed = shouldSuppressBlocking(blockableApp, cover, appWindows, previousBlockingSuppressed),
             cover = cover,
         )
     }
@@ -215,9 +227,15 @@ internal class ContentScanner(
     }
 
     /** Looks for blocked content across all visible windows of [blockableApp]. */
-    fun findVisibleBlockedContent(blockableApp: ResolvedBlockableApp, activeCover: ContentCover? = null): DetectedBlockedContent? {
+    fun findVisibleBlockedContent(
+        blockableApp: ResolvedBlockableApp,
+        activeCover: ContentCover? = null,
+        previousBlockingSuppressed: Boolean = false,
+    ): DetectedBlockedContent? {
         val appWindows = AppWindows(service.windows)
-        return appWindows.roots.values.firstNotNullOfOrNull { it?.detectContent(blockableApp, appWindows, activeCover) }
+        return appWindows.roots.values.firstNotNullOfOrNull {
+            it?.detectContent(blockableApp, appWindows, activeCover, previousBlockingSuppressed)
+        }
     }
 
     /** Checks for an app window; cover-based apps must also have foreground focus. */
@@ -230,6 +248,7 @@ internal class ContentScanner(
     private inner class AppWindows(windows: List<AccessibilityWindowInfo>) {
         // Map application windows to their root accessibility nodes; ignores system bars and overlays.
         val roots = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.associateWith { it.root }
+        val isImeVisible: Boolean = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
 
         /** Matches the window title or the last activity reported for the same package. */
         fun matchesActivity(targetWindowId: Int, activityName: String): Boolean {
@@ -324,11 +343,20 @@ internal class ContentScanner(
      * Skips layout checks when that setting is off or the app has no DM rule, so ordinary blocking
      * remains unchanged. [cover] supplies player bounds only for rules that check a reply's position.
      */
-    private fun AccessibilityNodeInfo.shouldSuppressBlocking(blockableApp: ResolvedBlockableApp, cover: ContentCover?): Boolean {
-        // Only check layout rules if the user explicitly enabled DM video allowance in settings.
-        if (!allowVideosSentByDm()) return false
+    private fun AccessibilityNodeInfo.shouldSuppressBlocking(
+        blockableApp: ResolvedBlockableApp,
+        cover: ContentCover?,
+        appWindows: AppWindows,
+        previousBlockingSuppressed: Boolean,
+    ): Boolean {
+        // Only check layout rules when DM allowance is enabled or still loading on cold start.
+        if (allowVideosSentByDm() == false) return false
         val rule = blockableApp.dmExemptionRule ?: return false
-        return isVideoSentInDm(blockableApp, rule, cover)
+        // Feed/non-DM indicators (e.g. "suggested_title") always end DM exemption immediately.
+        if (rule.forbiddenViewIds.any { hasVisibleViewId(blockableApp.getViewId(it)) }) return false
+        if (isVideoSentInDm(blockableApp, rule, cover)) return true
+        // Preserve an active DM exemption while the soft keyboard covers DM UI elements.
+        return previousBlockingSuppressed && appWindows.isImeVisible
     }
 
     /**

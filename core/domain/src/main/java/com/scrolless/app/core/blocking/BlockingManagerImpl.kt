@@ -92,11 +92,20 @@ class BlockingManagerImpl @Inject constructor(
     }
 
     override suspend fun shouldBlockContent(): Boolean = handlerMutex.withLock {
-        handler.shouldBlockContent(sessionTracker.getDailyUsage())
+        val currentDailyUsage = if (handler is BlockAllBlockHandler || handler is NoBlockHandler) {
+            0L
+        } else {
+            sessionTracker.getDailyUsage()
+        }
+        handler.shouldBlockContent(currentDailyUsage)
     }
 
     override suspend fun onPeriodicCheck(elapsedTime: Long): BlockingResult = handlerMutex.withLock {
-        val currentDailyUsage = sessionTracker.getDailyUsage()
+        val currentDailyUsage = if (handler is BlockAllBlockHandler || handler is NoBlockHandler) {
+            0L
+        } else {
+            sessionTracker.getDailyUsage()
+        }
         val result = handler.onPeriodicCheck(currentDailyUsage, elapsedTime)
 
         Timber.v("onPeriodicCheck: daily=%d, elapsed=%d -> result=%s", currentDailyUsage, elapsedTime, result)

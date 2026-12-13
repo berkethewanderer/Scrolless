@@ -28,6 +28,11 @@ import org.junit.Test
 
 class ContentBlockActionTest {
     @Test
+    fun `only Instagram Reels is enabled in this build`() {
+        assertEquals(setOf(BlockableApp.REELS), BlockableApp.ENABLED)
+    }
+
+    @Test
     fun `both TikTok variants cover their videos without leaving the app`() {
         for (app in listOf(BlockableApp.TIKTOK, BlockableApp.TIKTOK_LITE)) {
             assertEquals(ContentBlockAction.CoverVideoRegion, app.getBlockAction())

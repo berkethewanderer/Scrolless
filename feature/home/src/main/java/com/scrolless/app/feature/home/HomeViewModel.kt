@@ -100,7 +100,6 @@ class HomeViewModel @Inject constructor(
     )
 
     companion object {
-        private const val PROGRESS_MAX = 100
         private val REVIEW_PROMPT_DELAY_MILLIS = TimeUnit.MINUTES.toMillis(5) // Show review popup after 5 minutes
         private const val REVIEW_PROMPT_MAX_ATTEMPTS = 3
         private val REVIEW_PROMPT_RETRY_DELAY_MILLIS = TimeUnit.DAYS.toMillis(1)
@@ -185,37 +184,26 @@ class HomeViewModel @Inject constructor(
 
     val uiState: StateFlow<HomeUiState> = combine(
         usageSnapshot,
-        userSettingsStore.getPauseUntil(),
         requestReview,
         onboardingFlags,
-        userSettingsStore.getPauseDuration(),
         analyticsSnapshot,
         _selectedAveragePeriod,
     ) {
             usage,
-            pauseUntil,
             requestReview,
             (hasSeenAccessibilityExplainer, hasSeenBackgroundSetup),
-            pauseDuration,
             analytics,
             averagePeriod,
         ->
 
-        val progress = calculateProgress(
-            activeOption = usage.blockingConfig.activeOption,
-            settings = usage.blockingConfig.settings,
-            currentUsage = usage.currentUsage,
-            intervalUsageMillis = usage.blockingConfig.intervalUsage.usageMillis,
-        )
-
+        // This build is locked to Block All without pausing, matching the accessibility service.
         HomeUiState(
-            blockOption = usage.blockingConfig.activeOption,
+            blockOption = BlockOption.BlockAll,
             settings = usage.blockingConfig.settings,
             intervalUsage = usage.blockingConfig.intervalUsage,
             currentUsage = usage.currentUsage,
-            progress = progress,
-            pauseUntilMillis = pauseUntil,
-            pauseDurationMillis = pauseDuration,
+            progress = 0,
+            pauseUntilMillis = 0L,
             requestReview = requestReview,
             hasSeenAccessibilityExplainer = hasSeenAccessibilityExplainer,
             hasSeenBackgroundSetup = hasSeenBackgroundSetup,
@@ -231,12 +219,10 @@ class HomeViewModel @Inject constructor(
     )
 
     fun onBlockOptionSelected(blockOption: BlockOption) {
-        Timber.i("Block option selected: %s", blockOption)
+        Timber.i("Block option selected: %s (forcing BlockAll)", blockOption)
         viewModelScope.launch {
-            blockingConfigRepository.setActiveOption(blockOption)
-            if (blockOption == BlockOption.NothingSelected) {
-                onPauseToggle(false)
-            }
+            blockingConfigRepository.setActiveOption(BlockOption.BlockAll)
+            userSettingsStore.setPauseUntil(0L)
         }
     }
 
@@ -248,19 +234,9 @@ class HomeViewModel @Inject constructor(
     }
 
     fun onPauseToggle(shouldPause: Boolean) {
-        val pauseDuration = uiState.value.pauseDurationMillis.takeIf { it > 0 } ?: (5 * 60 * 1000L)
-        val targetTimestamp = if (shouldPause) {
-            System.currentTimeMillis() + pauseDuration
-        } else {
-            0L
-        }
-        if (shouldPause) {
-            Timber.i("Pause requested until %d", targetTimestamp)
-        } else {
-            Timber.i("Pause cancelled early, resuming automatic blocking")
-        }
+        Timber.i("Pause toggle ignored (requested=%s); pausing is disabled", shouldPause)
         viewModelScope.launch {
-            userSettingsStore.setPauseUntil(targetTimestamp)
+            userSettingsStore.setPauseUntil(0L)
         }
     }
 
@@ -276,36 +252,6 @@ class HomeViewModel @Inject constructor(
                 intervalLengthMillis = intervalBreakMillis,
             )
         }
-    }
-
-    /**
-     * Daily progress uses today's total usage. Interval progress uses the current window only.
-     */
-    private fun calculateProgress(
-        activeOption: BlockOption,
-        settings: BlockingSettings,
-        currentUsage: Long,
-        intervalUsageMillis: Long,
-    ): Int = when (activeOption) {
-        BlockOption.DailyLimit -> usageToProgress(usage = currentUsage, limit = settings.dailyLimitMillis)
-
-        BlockOption.IntervalTimer -> usageToProgress(usage = intervalUsageMillis, limit = settings.intervalAllowanceMillis)
-
-        BlockOption.BlockAll,
-        BlockOption.NothingSelected,
-        -> 0
-    }
-
-    /**
-     * Keeps non-zero progress visible even when it is less than one percent.
-     */
-    private fun usageToProgress(usage: Long, limit: Long): Int {
-        if (limit <= 0L) return 0
-        if (usage <= 0L) return 0
-        if (usage >= limit) return PROGRESS_MAX
-
-        val rawProgress = ((usage.toDouble() / limit.toDouble()) * PROGRESS_MAX).toInt()
-        return rawProgress.coerceIn(1, PROGRESS_MAX - 1)
     }
 
     fun onReviewRequestHandled() {

@@ -279,8 +279,7 @@ enum class BlockableApp(
 
     fun getPackageIds(): List<String> = packageIds
 
-    // Only apps in ENABLED are ever matched, so every other entry stays inactive.
-    fun resolvePackage(packageName: String): String? = packageName.takeIf { this in ENABLED && it in packageIds }
+    fun resolvePackage(packageName: String): String? = packageName.takeIf { it in packageIds }
 
     companion object {
         /** This build blocks Instagram Reels only. */

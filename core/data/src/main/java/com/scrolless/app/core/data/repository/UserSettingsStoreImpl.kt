@@ -54,7 +54,8 @@ class UserSettingsStoreImpl @Inject constructor(private val userSettingsDao: Use
     private val _firstLaunchAt = MutableStateFlow(-1L)
     private val _pauseDuration = MutableStateFlow(5 * 60 * 1000L)
     private val _includeStories = MutableStateFlow(false)
-    private val _allowVideosSentByDm = MutableStateFlow(false)
+    // Null until loaded so cold start never treats DM exemption as disabled before Room emits.
+    private val _allowVideosSentByDm = MutableStateFlow<Boolean?>(null)
 
     init {
         coroutineScope.launch {
@@ -157,7 +158,7 @@ class UserSettingsStoreImpl @Inject constructor(private val userSettingsDao: Use
         userSettingsDao.setPauseDuration(durationMillis)
     }
 
-    override fun getAllowVideosSentByDm(): Flow<Boolean> = _allowVideosSentByDm
+    override fun getAllowVideosSentByDm(): Flow<Boolean> = _allowVideosSentByDm.filterNotNull()
 
     override suspend fun setAllowVideosSentByDm(checked: Boolean) {
         _allowVideosSentByDm.value = checked

@@ -42,21 +42,15 @@ internal fun AccessibilityService.showTestWindow(
     windowTitle: String? = null,
     visible: Boolean = true,
     windowId: Int = 1,
+    childViewIds: List<String> = emptyList(),
+    imeVisible: Boolean = false,
 ) {
-    val root = if (Build.VERSION.SDK_INT >= 33) {
-        AccessibilityNodeInfo()
-    } else {
-        @Suppress("DEPRECATION")
-        AccessibilityNodeInfo.obtain()
-    }
-    root.apply {
-        setSource(android.view.View(this@showTestWindow))
-        packageName = packageId
-        viewIdResourceName = viewId?.let { "$packageId:id/$it" }
-        this.contentDescription = contentDescription
-        isVisibleToUser = visible
-        setBoundsInScreen(Rect(0, 97, 1080, 2298))
-    }
+    val root = newTestNode(
+        packageId = packageId,
+        viewId = viewId,
+        contentDescription = contentDescription,
+        visible = visible,
+    )
     val window = AccessibilityWindowInfo.obtain()
     shadowOf(window).apply {
         setId(windowId)
@@ -67,9 +61,49 @@ internal fun AccessibilityService.showTestWindow(
         if (windowTitle != null) setTitle(windowTitle)
     }
     shadowOf(root).setAccessibilityWindowInfo(window)
+    for (childViewId in childViewIds) {
+        val child = newTestNode(packageId = packageId, viewId = childViewId, visible = true)
+        shadowOf(child).setAccessibilityWindowInfo(window)
+        shadowOf(root).addChild(child)
+    }
+    val windows = buildList {
+        add(window)
+        if (imeVisible) {
+            val imeWindow = AccessibilityWindowInfo.obtain()
+            shadowOf(imeWindow).apply {
+                setId(windowId + 1)
+                setType(AccessibilityWindowInfo.TYPE_INPUT_METHOD)
+                setActive(false)
+                setFocused(false)
+            }
+            add(imeWindow)
+        }
+    }
     shadowOf(this).apply {
         setRootInActiveWindow(root)
-        setWindows(listOf(window))
+        setWindows(windows)
+    }
+}
+
+private fun AccessibilityService.newTestNode(
+    packageId: String,
+    viewId: String? = null,
+    contentDescription: String? = null,
+    visible: Boolean = true,
+): AccessibilityNodeInfo {
+    val node = if (Build.VERSION.SDK_INT >= 33) {
+        AccessibilityNodeInfo()
+    } else {
+        @Suppress("DEPRECATION")
+        AccessibilityNodeInfo.obtain()
+    }
+    return node.apply {
+        setSource(android.view.View(this@newTestNode))
+        packageName = packageId
+        viewIdResourceName = viewId?.let { "$packageId:id/$it" }
+        this.contentDescription = contentDescription
+        isVisibleToUser = visible
+        setBoundsInScreen(Rect(0, 97, 1080, 2298))
     }
 }
 
@@ -88,6 +122,19 @@ class IndexedTestNode : ShadowAccessibilityNodeInfo() {
 
     @Suppress("unused")
     @Implementation
-    fun findAccessibilityNodeInfosByViewId(viewId: String): List<AccessibilityNodeInfo> =
-        if (node.viewIdResourceName == viewId) listOf(node) else emptyList()
+    fun findAccessibilityNodeInfosByViewId(viewId: String): List<AccessibilityNodeInfo> {
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(node)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (current.viewIdResourceName == viewId) {
+                matches += current
+            }
+            for (index in 0 until current.childCount) {
+                current.getChild(index)?.let(queue::addLast)
+            }
+        }
+        return matches
+    }
 }
